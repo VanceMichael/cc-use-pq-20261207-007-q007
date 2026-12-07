@@ -75,3 +75,37 @@ test('重复账号和无效角色范围在开启 HTTP 前拒绝',()=>{
   assert.deepEqual(accounts.identify('bearer '+key),vendor);
   assert.throws(()=>accounts.identify('Bearer '+'b'.repeat(35)),{code:'unauthenticated'});
 });
+
+test('延时决定仅主管可签发，工作台按站点返回实际营业窗口',async t=>{
+  const h=setup();
+  products(h);
+  const admin='a'.repeat(33);
+  const cashier='b'.repeat(33);
+  const app=server({service:h.service,clock:()=>99,onError:()=>undefined,
+    accounts:new Accounts([{key:admin,actor:chief},{key:cashier,actor:vendor}])});
+  const port=await new Promise<number>((resolve,reject)=>{
+    app.once('error',reject);
+    app.listen(0,'127.0.0.1',()=>resolve((app.address() as AddressInfo).port));
+  });
+  t.after(async()=>{
+    await new Promise<void>((resolve,reject)=>app.close(error=>error?reject(error):resolve()));
+    h.store.close();
+  });
+  const url='http://127.0.0.1:'+port;
+  const head=(key:string)=>({Authorization:'Bearer '+key,'Content-Type':'application/json'});
+  const forbidden=await fetch(url+'/v1/commands',{method:'POST',headers:head(cashier),
+    body:JSON.stringify({id:'x1',action:'decide-extension',
+      data:{extensionId:'snow',marketId:'market',endsAt:120,stationIds:['vendor-a'],reason:'降雪'}})});
+  assert.equal(forbidden.status,403);
+  const ok=await fetch(url+'/v1/commands',{method:'POST',headers:head(admin),
+    body:JSON.stringify({id:'x2',action:'decide-extension',
+      data:{extensionId:'snow',marketId:'market',endsAt:120,stationIds:['vendor-a'],reason:'降雪'}})});
+  assert.equal(ok.status,200);
+  assert.equal((await ok.json()).value.revision,1);
+  const desk=await (await fetch(url+'/v1/markets/market/extensions',{headers:head(admin)})).json();
+  assert.equal(desk.effectiveEnds,120);
+  assert.equal(desk.stations.find((x:{stationId:string})=>x.stationId==='vendor-a')?.extended,true);
+  assert.equal(desk.stations.find((x:{stationId:string})=>x.stationId==='vendor-b')?.extended,false);
+  // 经营站只能看本站取货窗口，不能查主管工作台
+  assert.equal((await fetch(url+'/v1/markets/market/extensions',{headers:head(cashier)})).status,403);
+});

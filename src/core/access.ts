@@ -24,7 +24,7 @@ export function accessStation(user: Actor, station: Station): void {
 export function station(state: State, user: Actor, stationId: string, kind?: Station['kind']): Station {
   const value = found(state.stations,stationId,'站点');
   accessStation(user,value);
-  check(value.active,'inactive_station','站点已停用');
+  check(value.active || user.role === 'manager','inactive_station','站点已停用，解除事项由主管办理');
   check(!kind || value.kind === kind,'station_kind','站点不能办理该类业务');
   return value;
 }

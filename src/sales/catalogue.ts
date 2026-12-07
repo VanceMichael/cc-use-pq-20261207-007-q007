@@ -1,7 +1,8 @@
 import { recallFor } from '../fulfillment/recall.js';
 import type { Command, State } from '../core/model.js';
 import { result } from '../core/model.js';
-import { selling, station } from '../core/access.js';
+import { station } from '../core/access.js';
+import { stationSelling } from '../market/schedule.js';
 import { check, found, id, number, only, string, unused, version } from '../core/validate.js';
 
 export interface Product {
@@ -104,7 +105,8 @@ export interface Allocation {
 }
 
 export function allocate(state: State,product:Product,quantity:number,at:number): Allocation[] {
-  selling(found(state.markets,product.marketId,'市集'),at);
+  const vendor = found(state.stations,product.vendorId,'经营站');
+  stationSelling(state,vendor,at);
   check(product.active,'inactive_product','商品已下架');
   const lots=sellable(state,product,at);
   check(lots.reduce((sum,row)=>sum+row.remaining,0)>=quantity,'short_stock','可用批次库存不足');

@@ -3,6 +3,7 @@ import { manager, station } from '../core/access.js';
 import { check, found } from '../core/validate.js';
 import { depositPosition } from '../finance/ledger.js';
 import { planFor } from './catalogue.js';
+import { effectiveEnds, loanDueAt, stationEnds } from './schedule.js';
 
 function bucket() {
   return {clean:0,issued:0,dirty:0,washing:0,quarantine:0,retired:0,inTransit:0,available:0};
@@ -28,7 +29,7 @@ export function stationInventory(state: State, who: Actor, stationId: string) {
     const policy=planFor(state,cup.marketId,cup.kind);
     return {...cup,remainingCycles:Math.max(0,policy.washLimit-cup.cycles)};
   });
-  return {station:at,totals,byKind:[...byKind.entries()].map(([kind,count])=>({kind,...count})),cups};
+  return {station:at,serviceEnds:stationEnds(state,at),totals,byKind:[...byKind.entries()].map(([kind,count])=>({kind,...count})),cups};
 }
 
 export function transferList(state: State, who: Actor, stationId: string, pendingOnly: boolean) {
@@ -53,12 +54,34 @@ export function marketOverview(state: State, who: Actor, marketId: string) {
     return {stationId:at.id,kind:at.kind,...count};
   });
   const open=Object.values(state.loans).filter(x=>x.marketId===marketId && x.status==='open');
-  const late=open.filter(x=>x.dueAt<state.clock);
+  const late=open.filter(x=>loanDueAt(state,x)<state.clock);
   const deposits=depositPosition(state,marketId);
+  const extension=state.extensions[marketId];
   return {market,totals,inventory,openLoans:open.length,lateLoans:late.map(x=>x.id),deposits,
+    originalEnds:market.ends,effectiveEnds:effectiveEnds(state,marketId),
+    extension:extension?{id:extension.id,revision:extension.revision,endsAt:extension.endsAt,
+      stationIds:extension.stationIds,history:extension.history}:null,
     pendingTransfers:Object.values(state.transfers).filter(x=>x.marketId===marketId && x.status==='pending').length,
     washing:Object.values(state.washes).filter(x=>x.marketId===marketId && x.status==='washing').length,
     incidents:Object.values(state.incidents).filter(x=>x.marketId===marketId && x.state==='open').length};
+}
+
+export function extensionDesk(state: State, who: Actor, marketId: string) {
+  manager(who);
+  const market=found(state.markets,marketId,'市集');
+  const extension=state.extensions[marketId];
+  return {
+    marketId,
+    clock:state.clock,
+    originalEnds:market.ends,
+    effectiveEnds:effectiveEnds(state,marketId),
+    extension:extension?{id:extension.id,revision:extension.revision,endsAt:extension.endsAt,
+      stationIds:extension.stationIds,history:extension.history}:null,
+    stations:Object.values(state.stations).filter(row=>row.marketId===marketId)
+      .sort((a,b)=>a.id.localeCompare(b.id))
+      .map(row=>({stationId:row.id,kind:row.kind,active:row.active,serviceEnds:stationEnds(state,row),
+        extended:extension?.stationIds.includes(row.id)??false}))
+  };
 }
 
 export function loanStatus(state: State, who: Actor, loanId: string, customerRef: string) {
@@ -72,5 +95,7 @@ export function loanStatus(state: State, who: Actor, loanId: string, customerRef
   }
   const payments=Object.values(state.payments).filter(x=>x.loanId===loan.id)
     .map(({id,kind,amount,at,stationId})=>({id,kind,amount,at,stationId}));
-  return {loan,payments,overdue:loan.status==='open' && state.clock>loan.dueAt};
+  const dueAt=loanDueAt(state,loan);
+  return {loan,payments,originalDueAt:loan.dueAt,dueAt,
+    overdue:loan.status==='open' && state.clock>dueAt};
 }

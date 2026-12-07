@@ -3,6 +3,7 @@ import { result } from '../core/model.js';
 import type { Command, State } from '../core/model.js';
 import { manager } from '../core/access.js';
 import { check, choice, found, id, number, only, string, unused } from '../core/validate.js';
+import { marketCloseAt } from './schedule.js';
 
 export function createMarket(state: State, cmd: Command) {
   manager(cmd.actor);
@@ -80,7 +81,7 @@ export function closeMarket(state: State, cmd: Command) {
   manager(cmd.actor);
   only(cmd.data,['marketId']);
   const market=found(state.markets,id(cmd.data.marketId,'市集'),'市集');
-  check(market.status==='open' && cmd.at>=market.ends,'close_window','市集尚未到结束时间');
+  check(market.status==='open' && cmd.at>=marketCloseAt(state,market),'close_window','市集尚未到结束时间');
   check(!Object.values(state.loans).some(x=>x.marketId===market.id && x.status==='open'),
     'open_loans','还有未结束的借用');
   check(!Object.values(state.transfers).some(x=>x.marketId===market.id && x.status==='pending'),

@@ -43,12 +43,27 @@
 | `recall-lot`、`acknowledge-contact`、`close-recall` | 分别需要 `recallId, lotId, revision, reason`，`recallId, revision, orderId, note` 及 `recallId, revision` |
 | `sign-closing` | `closingId, stationId, from, until, counted, expectedPayments` |
 | `issue-merchant-bill` | `billId, stationId, from, until, references, expectedPayable` |
+| `decide-extension` | `extensionId, marketId, revision, endsAt, stationIds, reason`，首版省略 `revision`，后续版本带当前版本且只能继续延长 |
+| `stop-station` | `stationId, reason`，站点提前停办，停办经营站自动移出延时清单 |
+| `choose-pickup` | `orderId, revision, customerRef, pickupAt`，顾客同意延后取货并约定时间 |
+| `substitute-order` | `orderId, revision, reason`，以同商品仍有效批次替代已失效或召回的分配 |
 
 已有库存优先分配最早到期的批次。售卖时冻结成交价格与来源批次，随单出杯和押金与商品一同成功或回滚。尚未取货的订单只有在所有批次有效、配套杯仍在借时才可交货。取消订单前先结清杯具押金。退回过期或召回来源的商品数量留在撤下账中。已取货的召回单需要登记联络，未取货的受影响订单须先取消。
 
 归还时核对顾客凭证和杯号，退款归现场办理站。逾期由主管凭依据结清，押金没收计入责任完结但不重复记现金。杯具归还后需完成调拨、洗消和实物验收才回到可售库存。通过洗消却达到循环上限的杯具也进入隔离。
 
 押金按实际收退站结账，商品款按经营方结算。签发前确认流水清单和区间。计算佣金时按结算区间内商品款净额取整，退款可以形成负数。查询时间窗口使用左闭右开。
+
+## 延时决定
+
+强降雪等情况下由主管用 `decide-extension` 签发有版本的延时决定。决定只声明哪些确认能继续的经营站可以营业到新的承诺截止时间，不直接改动任何既有订单或借用：现场看到延时通知不会让原订单自动改用其它批次。每次调整都生成新版本并保留全部历史，后续版本只能延长、不能缩短已公布的截止时间。
+
+- 新购买、新借用和取货按站点可承诺的营业时段办理：获准延时的站点营业到新截止时间，其余站点仍按原时段关闭。
+- 借用记录保留原退杯时限；延时只对仍开放的借用向后放宽到新截止时间加宽限期。原时限内已符合条件的退杯不会因某站提前停办而失去资格，已经结清（退回或没收）的旧借用也不会被后来的延时重新打开。
+- 顾客用 `choose-pickup` 同意延后取货。若原批在所选取货时间前已失效或被召回，办理被拒绝并提示原柜台只能按有效替代或原款退回处理；柜台可用 `substitute-order` 改供同商品仍有效批次，无法继续履约时先结清杯具押金再 `cancel-order` 原款退回。
+- `stop-station` 让站点提前停办并自动移出延时清单；停用站点的解除事项由主管办理。
+- 已结账柜台可用不与原区间重叠的追加账期（`sign-closing`、`issue-merchant-bill`）结算延时段新增款项，原签账的覆盖区间和流水不变。闭场以延时后的截止时间为准。
+- `/v1/markets/{id}/extensions` 查看延时版本、各站点实际营业截止时间及是否获准延时；取货台、洗消台、库存和借用状态查询同时返回实际可办的窗口与时限。
 
 ## 查询
 
@@ -58,7 +73,7 @@
 - 同一站点下的 `/transfers?pending=true`、`/wash` 和 `/recalls` 查询调拨、洗消和召回。
 - 同一站点下的 `/closing?from=0&until=120`、`/preview-bill?from=0&until=120` 和 `/bills` 查询收退对账与经营方账单。
 - `/v1/orders/{id}/receipt?customer=编号` 和 `/v1/loans/{id}/status?customer=编号` 查看成交及押金。
-- `/v1/markets/{id}/overview`、`/handover`、`/overdue`、`/cash`、`/check-sales`、`/reconcile` 查看主管工作台。
+- `/v1/markets/{id}/overview`、`/handover`、`/overdue`、`/cash`、`/check-sales`、`/reconcile`、`/extensions` 查看主管工作台。
 - 同一市集下的 `/sales?from=0&until=120` 和 `/flows?from=0&until=120&width=30` 可按期间统计。
 - `/v1/cups/{id}/timeline?from=0&until=120`、`/v1/lots/{id}/timeline` 及 `/v1/journal?after=0&limit=50` 提供原实物路径、交易和办理记录。
 

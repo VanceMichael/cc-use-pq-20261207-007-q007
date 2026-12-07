@@ -1,12 +1,13 @@
 import { marketRate,issueMerchantBill } from './finance/merchant.js';
 import { recallLot,acknowledgeContact,closeRecall } from './fulfillment/recall.js';
 import { addProduct,setProduct,receiveLot,withdrawLot } from './sales/catalogue.js';
-import { payOrder,collectOrder,cancelOrder } from './sales/orders.js';
+import { payOrder,collectOrder,cancelOrder,choosePickup,substituteOrder } from './sales/orders.js';
 import type { Command, Result, State } from './core/model.js';
 import { actor } from './core/access.js';
 import { check, id, number, object, only } from './core/validate.js';
 import type { Store } from './core/store.js';
 import { addPlan,addStation,createMarket,openMarket,closeMarket } from './market/catalogue.js';
+import { decideExtension,stopStation } from './market/extension.js';
 import { registerCups,startTransfer,receiveTransfer,cancelTransfer,relocateInventory } from './market/stock.js';
 import { issueCup,returnCup,forfeitLoan } from './sales/loans.js';
 import { startWash,finishWash,isolateCup,resolveIncident } from './fulfillment/washing.js';
@@ -20,6 +21,10 @@ const actions=new Map<string,(state:State,cmd:Command)=>Result>([
   ['pay-order',payOrder],
   ['collect-order',collectOrder],
   ['cancel-order',cancelOrder],
+  ['choose-pickup',choosePickup],
+  ['substitute-order',substituteOrder],
+  ['decide-extension',decideExtension],
+  ['stop-station',stopStation],
   ['market-rate',marketRate],
   ['issue-merchant-bill',issueMerchantBill],
   ['recall-lot',recallLot],

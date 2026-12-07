@@ -1,11 +1,12 @@
 import { recallFor } from '../fulfillment/recall.js';
 import { result } from '../core/model.js';
 import type { Command,State } from '../core/model.js';
-import { station,selling } from '../core/access.js';
+import { station } from '../core/access.js';
 import { check,found,id,number,object,only,string,unused,version } from '../core/validate.js';
 import { allocate,releaseAllocation } from './catalogue.js';
 import type { Allocation } from './catalogue.js';
 import { issueCup } from './loans.js';
+import { stationEnds,stationSelling } from '../market/schedule.js';
 
 export interface OrderLine {
   productId: string;
@@ -30,6 +31,8 @@ export interface Order {
   collectedAt?: number;
   cancelledAt?: number;
   refundRef?: string;
+  pickupAt?: number;
+  substitutions?: Array<{lineProductId:string; fromLotId:string; toLotId:string; quantity:number; at:number; reason:string}>;
 }
 interface DrinkCup {
   cupId:string;
@@ -55,7 +58,7 @@ export function payOrder(state:State,cmd:Command) {
   const data=cmd.data;
   only(data,['orderId','stationId','customerRef','saleRef','paidCents','lines','cups']);
   const at=station(state,cmd.actor,id(data.stationId,'经营站'),'vendor');
-  selling(found(state.markets,at.marketId,'市集'),cmd.at);
+  stationSelling(state,at,cmd.at);
   const orderId=id(data.orderId,'订单');
   unused(state.orders,orderId,'订单');
   const customerRef=id(data.customerRef,'顾客');
@@ -117,6 +120,8 @@ export function collectOrder(state:State,cmd:Command) {
   only(cmd.data,['orderId','revision','customerRef']);
   const order=paidOrder(state,cmd);
   check(id(cmd.data.customerRef,'取货凭证')===order.customerRef,'wrong_customer','取货凭证不同');
+  const vendor=found(state.stations,order.vendorId,'经营站');
+  stationSelling(state,vendor,cmd.at);
   for(const line of order.lines) {
     for(const allocation of line.lots) {
       const lot=found(state.lots,allocation.lotId,'批次');
@@ -130,6 +135,65 @@ export function collectOrder(state:State,cmd:Command) {
   order.collectedAt=cmd.at;
   order.revision+=1;
   return result(order.id,order);
+}
+
+/** 顾客在看到延时通知后选择延后取货；通知本身不会让原订单自动改用其它批次。 */
+export function choosePickup(state:State,cmd:Command) {
+  only(cmd.data,['orderId','revision','customerRef','pickupAt']);
+  const order=paidOrder(state,cmd);
+  check(id(cmd.data.customerRef,'取货凭证')===order.customerRef,'wrong_customer','取货凭证不同');
+  const pickupAt=number(cmd.data.pickupAt,'约定取货时间',cmd.at+1);
+  const vendor=found(state.stations,order.vendorId,'经营站');
+  check(pickupAt<=stationEnds(state,vendor),'pickup_window','取货时间晚于本站可承诺的营业时段');
+  for(const line of order.lines) {
+    for(const allocation of line.lots) {
+      const lot=found(state.lots,allocation.lotId,'批次');
+      check(!recallFor(state,lot.id),'recalled_order','来源批次已召回，原柜台只能改供有效替代或原款退回');
+      check(lot.expiresAt>pickupAt,'batch_expires_before_pickup',
+        '原批在所选取货时间前已失效，原柜台只能按有效替代或原款退回处理');
+    }
+  }
+  order.pickupAt=pickupAt;
+  order.revision+=1;
+  return result(order.id,{order,pickupAt,stationEnds:stationEnds(state,vendor)});
+}
+
+/**
+ * 柜台无法按原批履约时，用同商品仍有效批次替代订单中已失效或被召回的分配。
+ * 仅替换确实不能兑现的分配数量，其余原批分配保持不变；替代后仍无有效库存则建议取消原款退回。
+ */
+export function substituteOrder(state:State,cmd:Command) {
+  only(cmd.data,['orderId','revision','reason']);
+  const order=paidOrder(state,cmd);
+  const reason=string(cmd.data.reason,'替代依据');
+  const replaced:NonNullable<Order['substitutions']>=[];
+  for(const line of order.lines) {
+    const product=found(state.products,line.productId,'商品');
+    const keep:Allocation[]=[];
+    for(const allocation of line.lots) {
+      const lot=found(state.lots,allocation.lotId,'批次');
+      const unusable = lot.expiresAt<=cmd.at || Boolean(recallFor(state,lot.id));
+      if(!unusable) { keep.push(allocation); continue; }
+      releaseAllocation(state,allocation,cmd.at);
+      const fresh=allocate(state,product,allocation.quantity,cmd.at);
+      let moved=0;
+      for(const next of fresh) {
+        const target=found(state.lots,next.lotId,'批次');
+        check(target.expiresAt>cmd.at && !recallFor(state,target.id),'short_stock',
+          '没有可承诺的有效替代批次，请取消订单并原款退回');
+        keep.push({lotId:target.id,quantity:next.quantity});
+        moved+=next.quantity;
+        replaced.push({lineProductId:line.productId,fromLotId:lot.id,toLotId:target.id,
+          quantity:next.quantity,at:cmd.at,reason});
+      }
+      check(moved===allocation.quantity,'short_stock','有效替代库存不足，请取消订单并原款退回');
+    }
+    line.lots=keep;
+  }
+  check(replaced.length,'substitution_unneeded','订单没有失效或召回的分配，无需替代');
+  order.substitutions=[...(order.substitutions??[]),...replaced];
+  order.revision+=1;
+  return result(order.id,{order,substitutions:replaced});
 }
 
 export function cancelOrder(state:State,cmd:Command) {

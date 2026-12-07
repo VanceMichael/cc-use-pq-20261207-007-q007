@@ -4,6 +4,7 @@ import type { Actor,State } from '../core/model.js';
 import { manager,station } from '../core/access.js';
 import { check,found } from '../core/validate.js';
 import { sellable } from './catalogue.js';
+import { stationEnds } from '../market/schedule.js';
 
 export function inventorySales(state:State,who:Actor,stationId:string) {
   const at=station(state,who,stationId,'vendor');
@@ -19,17 +20,24 @@ export function inventorySales(state:State,who:Actor,stationId:string) {
 }
 
 export function pickupDesk(state:State,who:Actor,stationId:string) {
-  station(state,who,stationId,'vendor');
+  const at=station(state,who,stationId,'vendor');
   const open=Object.values(state.orders).filter(row=>row.vendorId===stationId && row.status==='paid')
     .sort((a,b)=>a.paidAt-b.paidAt||a.id.localeCompare(b.id));
   return {
-    stationId,waiting:open.length,
-    orders:open.map(order=>({...order,
-      expiredProducts:order.lines.filter(line=>line.lots.some(a=>state.lots[a.lotId].expiresAt<=state.clock))
-        .map(line=>line.productId),
-      recalledProducts:order.lines.filter(line=>line.lots.some(a=>recallFor(state,a.lotId))).map(line=>line.productId),
-      returnedCups:order.loanIds.filter(id=>state.loans[id].status==='returned')
-    }))
+    stationId,clock:state.clock,serviceEnds:stationEnds(state,at),waiting:open.length,
+    orders:open.map(order=>{
+      const deadline=order.pickupAt??stationEnds(state,at);
+      return {...order,
+        willExpire:order.lines.some(line=>line.lots.some(a=>{
+          const lot=state.lots[a.lotId];
+          return lot.expiresAt<=deadline || Boolean(recallFor(state,lot.id));
+        })),
+        expiredProducts:order.lines.filter(line=>line.lots.some(a=>state.lots[a.lotId].expiresAt<=state.clock))
+          .map(line=>line.productId),
+        recalledProducts:order.lines.filter(line=>line.lots.some(a=>recallFor(state,a.lotId))).map(line=>line.productId),
+        returnedCups:order.loanIds.filter(id=>state.loans[id].status==='returned')
+      };
+    })
   };
 }
 

@@ -1,6 +1,7 @@
 import type { Actor, State } from '../core/model.js';
 import { manager, station } from '../core/access.js';
 import { found, check } from '../core/validate.js';
+import { loanDueAt, stationEnds } from '../market/schedule.js';
 
 export function washDesk(state: State, user: Actor, stationId: string) {
   const at=station(state,user,stationId,'wash');
@@ -16,7 +17,7 @@ export function washDesk(state: State, user: Actor, stationId: string) {
     byKind.set(cup.kind,row);
   }
   return {
-    stationId,at:state.clock,
+    stationId,at:state.clock,serviceEnds:stationEnds(state,at),
     awaiting:[...byKind.values()].sort((a,b)=>a.kind.localeCompare(b.kind)),
     incoming:incoming.map(row=>({transferId:row.id,source:row.source,count:row.items.length})),
     washing:washing.map(row=>({batchId:row.id,count:row.items.length,earliestFinish:row.startedAt+5,
@@ -30,10 +31,12 @@ export function overdueDesk(state: State, user: Actor, marketId: string, limit: 
   found(state.markets,marketId,'市集');
   check(Number.isInteger(limit) && limit>=1 && limit<=200,'invalid_limit','条数范围无效',400);
   const rows=Object.values(state.loans).filter(row=>row.marketId===marketId &&
-    row.status==='open' && row.dueAt<state.clock).sort((a,b)=>a.dueAt-b.dueAt || a.id.localeCompare(b.id));
+    row.status==='open' && loanDueAt(state,row)<state.clock)
+    .sort((a,b)=>loanDueAt(state,a)-loanDueAt(state,b) || a.id.localeCompare(b.id));
   return {marketId,clock:state.clock,total:rows.length,liability:rows.reduce((sum,row)=>sum+row.amount,0),
     entries:rows.slice(0,limit).map(row=>({
       loanId:row.id,cupId:row.cupId,vendorId:row.vendorId,amount:row.amount,
-      dueAt:row.dueAt,lateBy:state.clock-row.dueAt,revision:row.revision
+      dueAt:loanDueAt(state,row),originalDueAt:row.dueAt,
+      lateBy:state.clock-loanDueAt(state,row),revision:row.revision
     }))};
 }

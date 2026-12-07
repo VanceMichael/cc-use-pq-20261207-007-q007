@@ -1,9 +1,10 @@
 import { result } from '../core/model.js';
 import type { Command, Loan, State } from '../core/model.js';
-import { manager, selling, station } from '../core/access.js';
+import { manager, station } from '../core/access.js';
 import { check, found, id, only, string, unused, version } from '../core/validate.js';
 import { planFor } from '../market/catalogue.js';
 import { advance, availableCup } from '../market/stock.js';
+import { loanDueAt, stationSelling } from '../market/schedule.js';
 import { post } from '../finance/ledger.js';
 
 export function issueCup(state: State, cmd: Command) {
@@ -11,7 +12,7 @@ export function issueCup(state: State, cmd: Command) {
   only(data,['loanId','stationId','cupId','customerRef','paymentId','paymentRef']);
   const vendor=station(state,cmd.actor,id(data.stationId,'经营站'),'vendor');
   const market=found(state.markets,vendor.marketId,'市集');
-  selling(market,cmd.at);
+  stationSelling(state,vendor,cmd.at);
   const cup=availableCup(state,id(data.cupId,'杯具'),vendor.id);
   const plan=planFor(state,vendor.marketId,cup.kind);
   check(cup.cycles<plan.washLimit,'cup_cycle_limit','杯具使用次数已经到达上限');
@@ -47,7 +48,7 @@ export function returnCup(state: State, cmd: Command) {
   check(at.marketId===loan.marketId && cup.id===id(data.cupId,'归还杯具'),
     'wrong_cup','实物须与借用凭证一致');
   check(loan.customerRef===id(data.customerRef,'顾客收据'),'wrong_customer','顾客凭证不匹配');
-  check(cmd.at<=loan.dueAt,'late_return','借用已过归还时限，需主管处理');
+  check(cmd.at<=loanDueAt(state,loan),'late_return','借用已过归还时限，需主管处理');
   const payment=post(state,loan,at.id,'refund',id(data.refundRef,'退款凭证'),
     id(data.refundId,'流水'),cmd.at);
   loan.status='returned';
@@ -65,7 +66,7 @@ export function forfeitLoan(state: State, cmd: Command) {
   manager(cmd.actor);
   only(cmd.data,['loanId','revision','paymentId','reference','reason']);
   const {loan,cup}=openLoan(state,cmd);
-  check(cmd.at>loan.dueAt,'forfeit_early','归还宽限期尚未到期');
+  check(cmd.at>loanDueAt(state,loan),'forfeit_early','归还宽限期尚未到期');
   const reason=string(cmd.data.reason,'处理依据');
   const payment=post(state,loan,loan.vendorId,'forfeit',id(cmd.data.reference,'结清凭证'),
     id(cmd.data.paymentId,'流水'),cmd.at);

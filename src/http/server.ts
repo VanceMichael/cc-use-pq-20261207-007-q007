@@ -10,7 +10,7 @@ import { manager } from '../core/access.js';
 import { BusinessError, check, id, number, object, only } from '../core/validate.js';
 import type { Service } from '../service.js';
 import type { Accounts } from './accounts.js';
-import { stationInventory,transferList,marketOverview,loanStatus } from '../market/queries.js';
+import { stationInventory,transferList,marketOverview,loanStatus,extensionDesk } from '../market/queries.js';
 import { overdueDesk,washDesk } from '../fulfillment/queue.js';
 import { closingPreview,marketCash } from '../finance/closing.js';
 import { reconcile } from '../finance/reconcile.js';
@@ -140,6 +140,9 @@ function query(service:Service,user:Actor,url:URL):unknown {
     case 'markets/overview':
       queryArgs(args,[]);
       return marketOverview(state,user,objectId);
+    case 'markets/extensions':
+      queryArgs(args,[]);
+      return extensionDesk(state,user,objectId);
     case 'markets/cash':
       queryArgs(args,[]);
       return marketCash(state,user,objectId);
